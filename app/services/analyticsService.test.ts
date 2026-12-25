@@ -29,6 +29,14 @@ function addStudent(email: string) {
     .get();
 }
 
+function addInstructor(email: string) {
+  return testDb
+    .insert(schema.users)
+    .values({ name: email, email, role: schema.UserRole.Instructor })
+    .returning()
+    .get();
+}
+
 function addCourse(
   slug: string,
   instructorId: number,
@@ -179,15 +187,7 @@ describe("analyticsService", () => {
         base.instructor.id,
         schema.CourseStatus.Archived
       );
-      const rival = testDb
-        .insert(schema.users)
-        .values({
-          name: "Rival",
-          email: "rival@example.com",
-          role: schema.UserRole.Instructor,
-        })
-        .returning()
-        .get();
+      const rival = addInstructor("rival@example.com");
       const rivalCourse = addCourse("rival-course", rival.id);
       const other = addStudent("other@example.com");
       enrollUser(base.user.id, archived.id, false, false);
@@ -265,6 +265,39 @@ describe("analyticsService", () => {
         [big.id]: 0,
       });
       expect(analytics.overall.completionRate).toBe(0.25);
+    });
+
+    it("leaves enrollments in a course without lessons out of the overall completion rate", () => {
+      const [onlyLesson] = addLessons(base.course.id, 1);
+      const other = addStudent("other@example.com");
+      enrollUser(base.user.id, base.course.id, false, false);
+      enrollUser(other.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, onlyLesson.id);
+      const lessonless = addCourse("lessonless-course", base.instructor.id);
+      enrollUser(base.user.id, lessonless.id, false, false);
+      enrollUser(other.id, lessonless.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(completionByCourse(analytics)).toEqual({
+        [base.course.id]: 0.5,
+        [lessonless.id]: null,
+      });
+      expect(analytics.overall.completionRate).toBe(0.5);
+    });
+
+    it("ignores other instructors' courses in the completion rate", () => {
+      const [onlyLesson] = addLessons(base.course.id, 1);
+      enrollUser(base.user.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, onlyLesson.id);
+      const rival = addInstructor("rival@example.com");
+      const rivalCourse = addCourse("rival-course", rival.id);
+      addLessons(rivalCourse.id, 1);
+      enrollUser(addStudent("other@example.com").id, rivalCourse.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.overall.completionRate).toBe(1);
     });
 
     it("judges completion from lesson progress, not the stored completion date", () => {
@@ -390,16 +423,23 @@ describe("analyticsService", () => {
       );
     });
 
+    it("ignores attempts by students not enrolled in the course", () => {
+      const outsider = addStudent("outsider@example.com");
+      const quiz = addQuiz(base.course.id);
+      enrollUser(base.user.id, base.course.id, false, false);
+      recordAttempt(base.user.id, quiz.id, 0.8, true);
+      recordAttempt(outsider.id, quiz.id, 0.2, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses[0].averageQuizScore).toBeCloseTo(0.8);
+      expect(analytics.courses[0].quizPassRate).toBe(1);
+      expect(analytics.overall.averageQuizScore).toBeCloseTo(0.8);
+      expect(analytics.overall.quizPassRate).toBe(1);
+    });
+
     it("ignores attempts on other instructors' quizzes", () => {
-      const rival = testDb
-        .insert(schema.users)
-        .values({
-          name: "Rival",
-          email: "rival@example.com",
-          role: schema.UserRole.Instructor,
-        })
-        .returning()
-        .get();
+      const rival = addInstructor("rival@example.com");
       const rivalCourse = addCourse("rival-course", rival.id);
       const rivalQuiz = addQuiz(rivalCourse.id);
       enrollUser(base.user.id, rivalCourse.id, false, false);
