@@ -5,7 +5,8 @@ import { getCurrentUserId } from "~/lib/session";
 import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
-import { AlertTriangle, BarChart3, CheckCircle2, ClipboardCheck, DollarSign, Users } from "lucide-react";
+import type { ReactNode } from "react";
+import { AlertTriangle, BarChart3, CheckCircle2, ClipboardCheck, DollarSign, Users, type LucideIcon } from "lucide-react";
 import { UserRole } from "~/db/schema";
 
 export function meta() {
@@ -35,11 +36,6 @@ export async function loader({ request }: Route.LoaderArgs) {
   return getInstructorAnalytics(currentUserId);
 }
 
-// A missing rate (nothing to measure) is shown as a dash, not 0%.
-function formatRate(rate: number | null): string {
-  return rate === null ? "—" : `${Math.round(rate * 100)}%`;
-}
-
 // Unlike formatPrice, zero revenue is shown as "$0.00", not "Free".
 function formatRevenue(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
@@ -48,6 +44,35 @@ function formatRevenue(cents: number): string {
 // A dash means there is nothing to measure, not a zero result.
 function formatPercent(fraction: number | null): string {
   return fraction === null ? "—" : `${Math.round(fraction * 100)}%`;
+}
+
+function StatCard({
+  icon: Icon,
+  label,
+  value,
+  detail,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: ReactNode;
+  detail?: ReactNode;
+}) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
+        <Icon className="size-4" />
+        {label}
+      </CardHeader>
+      {detail === undefined ? (
+        <CardContent className="text-3xl font-bold">{value}</CardContent>
+      ) : (
+        <CardContent>
+          <span className="text-3xl font-bold">{value}</span>
+          <span className="ml-2 text-sm text-muted-foreground">{detail}</span>
+        </CardContent>
+      )}
+    </Card>
+  );
 }
 
 export default function InstructorAnalytics({
@@ -83,47 +108,23 @@ export default function InstructorAnalytics({
       ) : (
         <>
           <div className="mb-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
-                <Users className="size-4" />
-                Students
-              </CardHeader>
-              <CardContent className="text-3xl font-bold">
-                {overall.students}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
-                <DollarSign className="size-4" />
-                Revenue
-              </CardHeader>
-              <CardContent className="text-3xl font-bold">
-                {formatRevenue(overall.revenue)}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
-                <CheckCircle2 className="size-4" />
-                Completion rate
-              </CardHeader>
-              <CardContent className="text-3xl font-bold">
-                {formatRate(overall.completionRate)}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
-                <ClipboardCheck className="size-4" />
-                Quiz results
-              </CardHeader>
-              <CardContent>
-                <span className="text-3xl font-bold">
-                  {formatPercent(overall.averageQuizScore)}
-                </span>
-                <span className="ml-2 text-sm text-muted-foreground">
-                  avg score · {formatPercent(overall.quizPassRate)} passed
-                </span>
-              </CardContent>
-            </Card>
+            <StatCard icon={Users} label="Students" value={overall.students} />
+            <StatCard
+              icon={DollarSign}
+              label="Revenue"
+              value={formatRevenue(overall.revenue)}
+            />
+            <StatCard
+              icon={CheckCircle2}
+              label="Completion rate"
+              value={formatPercent(overall.completionRate)}
+            />
+            <StatCard
+              icon={ClipboardCheck}
+              label="Quiz results"
+              value={formatPercent(overall.averageQuizScore)}
+              detail={`avg score · ${formatPercent(overall.quizPassRate)} passed`}
+            />
           </div>
 
           <div className="overflow-x-auto rounded-lg border">
@@ -157,7 +158,7 @@ export default function InstructorAnalytics({
                       {formatRevenue(course.revenue)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {formatRate(course.completionRate)}
+                      {formatPercent(course.completionRate)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {formatPercent(course.averageQuizScore)}
