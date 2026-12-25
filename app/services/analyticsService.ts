@@ -18,26 +18,23 @@ import {
 // Revenue is in cents, the gross sum of amounts paid.
 // Completion rate is a fraction (0-1), or null when there is nothing to measure.
 
-export interface CourseAnalytics extends QuizResults {
+export type OverallAnalytics = QuizResults & {
+  students: number;
+  revenue: number;
+  completionRate: number | null;
+};
+
+export type CourseAnalytics = OverallAnalytics & {
   courseId: number;
   title: string;
   slug: string;
   status: string;
-  students: number;
-  revenue: number;
-  completionRate: number | null;
-}
+};
 
-export interface OverallAnalytics extends QuizResults {
-  students: number;
-  revenue: number;
-  completionRate: number | null;
-}
-
-export interface InstructorAnalytics {
+export type InstructorAnalytics = {
   overall: OverallAnalytics;
   courses: CourseAnalytics[];
-}
+};
 
 export function getInstructorAnalytics(
   instructorId: number
@@ -70,7 +67,7 @@ export function getInstructorAnalytics(
     pooledCompletion.completed += completion.completed;
     pooledCompletion.measured += completion.measured;
     return {
-      ...quizResults(quizPoints.filter((p) => p.courseId === course.id)),
+      ...summariseQuizResults(quizPoints.filter((p) => p.courseId === course.id)),
       courseId: course.id,
       title: course.title,
       slug: course.slug,
@@ -83,7 +80,7 @@ export function getInstructorAnalytics(
 
   return {
     overall: {
-      ...quizResults(quizPoints),
+      ...summariseQuizResults(quizPoints),
       students:
         db
           .select({ value: countDistinct(enrollments.userId) })
@@ -103,10 +100,10 @@ export function getInstructorAnalytics(
 // lesson of the course, read from lesson progress. enrollments.completedAt is
 // deliberately not used: the application never writes it.
 
-interface CompletionCounts {
+type CompletionCounts = {
   completed: number;
   measured: number; // enrollments in a course that has lessons
-}
+};
 
 function countCompletedEnrollments(courseId: number): CompletionCounts {
   const lessonIds = db
@@ -156,16 +153,16 @@ function rate(part: number, whole: number): number | null {
 
 // Quiz results: `null` when there is no attempt to measure.
 // Scores are fractions between 0 and 1, as stored on the attempt.
-export interface QuizResults {
+export type QuizResults = {
   averageQuizScore: number | null;
   quizPassRate: number | null;
-}
+};
 
-interface QuizDataPoint {
+type QuizDataPoint = {
   courseId: number;
   score: number;
   passed: boolean;
-}
+};
 
 // One data point per (enrolled student, attempted quiz) of the instructor's
 // courses, taken from the student's best-scoring attempt.
@@ -208,7 +205,7 @@ function getQuizDataPoints(instructorId: number): QuizDataPoint[] {
   return [...best.values()];
 }
 
-function quizResults(points: QuizDataPoint[]): QuizResults {
+function summariseQuizResults(points: QuizDataPoint[]): QuizResults {
   if (points.length === 0) {
     return { averageQuizScore: null, quizPassRate: null };
   }
