@@ -5,7 +5,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
-import { AlertTriangle, BarChart3, DollarSign, Users } from "lucide-react";
+import { AlertTriangle, BarChart3, CheckCircle2, DollarSign, Users } from "lucide-react";
 import { UserRole } from "~/db/schema";
 
 export function meta() {
@@ -33,6 +33,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   return getInstructorAnalytics(currentUserId);
+}
+
+// A missing rate (nothing to measure) is shown as a dash, not 0%.
+function formatRate(rate: number | null): string {
+  return rate === null ? "—" : `${Math.round(rate * 100)}%`;
 }
 
 // Unlike formatPrice, zero revenue is shown as "$0.00", not "Free".
@@ -91,6 +96,15 @@ export default function InstructorAnalytics({
                 {formatRevenue(overall.revenue)}
               </CardContent>
             </Card>
+            <Card>
+              <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
+                <CheckCircle2 className="size-4" />
+                Completion rate
+              </CardHeader>
+              <CardContent className="text-3xl font-bold">
+                {formatRate(overall.completionRate)}
+              </CardContent>
+            </Card>
           </div>
 
           <div className="overflow-x-auto rounded-lg border">
@@ -100,6 +114,7 @@ export default function InstructorAnalytics({
                   <th className="px-4 py-3 font-medium">Course</th>
                   <th className="px-4 py-3 text-right font-medium">Students</th>
                   <th className="px-4 py-3 text-right font-medium">Revenue</th>
+                  <th className="px-4 py-3 text-right font-medium">Completion</th>
                 </tr>
               </thead>
               <tbody>
@@ -119,6 +134,9 @@ export default function InstructorAnalytics({
                     <td className="px-4 py-3 text-right">{course.students}</td>
                     <td className="px-4 py-3 text-right">
                       {formatRevenue(course.revenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {formatRate(course.completionRate)}
                     </td>
                   </tr>
                 ))}
