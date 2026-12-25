@@ -19,6 +19,7 @@ import { redeemCoupon } from "./couponService";
 import { createModule } from "./moduleService";
 import { createLesson } from "./lessonService";
 import { markLessonComplete, markLessonInProgress } from "./progressService";
+import { createQuiz, recordAttempt } from "./quizService";
 
 function addStudent(email: string) {
   return testDb
@@ -66,6 +67,12 @@ function completionByCourse(analytics: {
 
 function studentsByCourse(analytics: { courses: { courseId: number; students: number }[] }) {
   return Object.fromEntries(analytics.courses.map((c) => [c.courseId, c.students]));
+}
+
+function addQuiz(courseId: number, title = "Quiz") {
+  const mod = createModule(courseId, `${title} module`, null);
+  const lesson = createLesson(mod.id, `${title} lesson`, null, null, null, null);
+  return createQuiz(lesson.id, title, 0.7);
 }
 
 describe("analyticsService", () => {
@@ -284,6 +291,124 @@ describe("analyticsService", () => {
       expect(analytics.courses).toEqual([]);
       expect(analytics.overall).toEqual(
         expect.objectContaining({ students: 0, revenue: 0 })
+      );
+    });
+  });
+
+  describe("quiz results", () => {
+    it("counts only each student's best attempt at a quiz", () => {
+      const other = addStudent("other@example.com");
+      const quiz = addQuiz(base.course.id);
+      enrollUser(base.user.id, base.course.id, false, false);
+      enrollUser(other.id, base.course.id, false, false);
+      recordAttempt(base.user.id, quiz.id, 0.4, false);
+      recordAttempt(base.user.id, quiz.id, 0.9, true);
+      recordAttempt(base.user.id, quiz.id, 0.6, false);
+      recordAttempt(other.id, quiz.id, 0.5, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses[0].averageQuizScore).toBeCloseTo(0.7);
+      expect(analytics.courses[0].quizPassRate).toBe(0.5);
+    });
+
+    it("leaves out students who never attempted a quiz", () => {
+      const idle = addStudent("idle@example.com");
+      const quiz = addQuiz(base.course.id);
+      enrollUser(base.user.id, base.course.id, false, false);
+      enrollUser(idle.id, base.course.id, false, false);
+      recordAttempt(base.user.id, quiz.id, 0.8, true);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses[0].averageQuizScore).toBeCloseTo(0.8);
+      expect(analytics.courses[0].quizPassRate).toBe(1);
+    });
+
+    it("counts one data point per quiz a student attempted", () => {
+      const first = addQuiz(base.course.id, "First");
+      const second = addQuiz(base.course.id, "Second");
+      enrollUser(base.user.id, base.course.id, false, false);
+      recordAttempt(base.user.id, first.id, 1, true);
+      recordAttempt(base.user.id, second.id, 0.5, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses[0].averageQuizScore).toBeCloseTo(0.75);
+      expect(analytics.courses[0].quizPassRate).toBe(0.5);
+    });
+
+    it("pools the overall figures over all data points, not across courses", () => {
+      const second = addCourse("second-course", base.instructor.id);
+      const firstQuiz = addQuiz(base.course.id);
+      const secondQuiz = addQuiz(second.id);
+      const a = addStudent("a@example.com");
+      const b = addStudent("b@example.com");
+      const c = addStudent("c@example.com");
+      enrollUser(base.user.id, base.course.id, false, false);
+      recordAttempt(base.user.id, firstQuiz.id, 1, true);
+      for (const student of [a, b, c]) {
+        enrollUser(student.id, second.id, false, false);
+        recordAttempt(student.id, secondQuiz.id, 0.2, false);
+      }
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      // Averaging the two courses would give 0.6 and 0.5.
+      expect(analytics.overall.averageQuizScore).toBeCloseTo(0.4);
+      expect(analytics.overall.quizPassRate).toBe(0.25);
+    });
+
+    it("reports no quiz figures when nobody attempted a quiz", () => {
+      const second = addCourse("second-course", base.instructor.id);
+      addQuiz(base.course.id);
+      const quiz = addQuiz(second.id);
+      enrollUser(base.user.id, base.course.id, false, false);
+      enrollUser(base.user.id, second.id, false, false);
+      recordAttempt(base.user.id, quiz.id, 0, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+      const course = analytics.courses.find((c) => c.courseId === base.course.id);
+
+      expect(course).toEqual(
+        expect.objectContaining({ averageQuizScore: null, quizPassRate: null })
+      );
+      expect(getInstructorAnalytics(base.user.id).overall).toEqual(
+        expect.objectContaining({ averageQuizScore: null, quizPassRate: null })
+      );
+    });
+
+    it("reports a zero score as zero, not as absent", () => {
+      const quiz = addQuiz(base.course.id);
+      enrollUser(base.user.id, base.course.id, false, false);
+      recordAttempt(base.user.id, quiz.id, 0, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.overall).toEqual(
+        expect.objectContaining({ averageQuizScore: 0, quizPassRate: 0 })
+      );
+    });
+
+    it("ignores attempts on other instructors' quizzes", () => {
+      const rival = testDb
+        .insert(schema.users)
+        .values({
+          name: "Rival",
+          email: "rival@example.com",
+          role: schema.UserRole.Instructor,
+        })
+        .returning()
+        .get();
+      const rivalCourse = addCourse("rival-course", rival.id);
+      const rivalQuiz = addQuiz(rivalCourse.id);
+      enrollUser(base.user.id, rivalCourse.id, false, false);
+      recordAttempt(base.user.id, rivalQuiz.id, 0.9, true);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.overall).toEqual(
+        expect.objectContaining({ averageQuizScore: null, quizPassRate: null })
       );
     });
   });
