@@ -5,13 +5,13 @@ import { getCurrentUserId } from "~/lib/session";
 import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
-import { AlertTriangle, BarChart3, DollarSign, Users } from "lucide-react";
+import { AlertTriangle, BarChart3, ClipboardCheck, DollarSign, Users } from "lucide-react";
 import { UserRole } from "~/db/schema";
 
 export function meta() {
   return [
     { title: "Analytics — Cadence" },
-    { name: "description", content: "Students and revenue across your courses" },
+    { name: "description", content: "Students, revenue and quiz results across your courses" },
   ];
 }
 
@@ -38,6 +38,11 @@ export async function loader({ request }: Route.LoaderArgs) {
 // Unlike formatPrice, zero revenue is shown as "$0.00", not "Free".
 function formatRevenue(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+// A dash means there is nothing to measure, not a zero result.
+function formatPercent(fraction: number | null): string {
+  return fraction === null ? "—" : `${Math.round(fraction * 100)}%`;
 }
 
 export default function InstructorAnalytics({
@@ -72,7 +77,7 @@ export default function InstructorAnalytics({
         </div>
       ) : (
         <>
-          <div className="mb-8 grid gap-6 sm:grid-cols-2">
+          <div className="mb-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
                 <Users className="size-4" />
@@ -91,6 +96,20 @@ export default function InstructorAnalytics({
                 {formatRevenue(overall.revenue)}
               </CardContent>
             </Card>
+            <Card>
+              <CardHeader className="flex flex-row items-center gap-2 text-sm text-muted-foreground">
+                <ClipboardCheck className="size-4" />
+                Quiz results
+              </CardHeader>
+              <CardContent>
+                <span className="text-3xl font-bold">
+                  {formatPercent(overall.averageQuizScore)}
+                </span>
+                <span className="ml-2 text-sm text-muted-foreground">
+                  avg score · {formatPercent(overall.quizPassRate)} passed
+                </span>
+              </CardContent>
+            </Card>
           </div>
 
           <div className="overflow-x-auto rounded-lg border">
@@ -100,6 +119,8 @@ export default function InstructorAnalytics({
                   <th className="px-4 py-3 font-medium">Course</th>
                   <th className="px-4 py-3 text-right font-medium">Students</th>
                   <th className="px-4 py-3 text-right font-medium">Revenue</th>
+                  <th className="px-4 py-3 text-right font-medium">Avg quiz score</th>
+                  <th className="px-4 py-3 text-right font-medium">Quiz pass rate</th>
                 </tr>
               </thead>
               <tbody>
@@ -119,6 +140,12 @@ export default function InstructorAnalytics({
                     <td className="px-4 py-3 text-right">{course.students}</td>
                     <td className="px-4 py-3 text-right">
                       {formatRevenue(course.revenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {formatPercent(course.averageQuizScore)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {formatPercent(course.quizPassRate)}
                     </td>
                   </tr>
                 ))}
