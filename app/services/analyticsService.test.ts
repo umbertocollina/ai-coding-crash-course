@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 
@@ -15,6 +16,9 @@ import { getInstructorAnalytics } from "./analyticsService";
 import { enrollUser } from "./enrollmentService";
 import { createPurchase, createTeamPurchase } from "./purchaseService";
 import { redeemCoupon } from "./couponService";
+import { createModule } from "./moduleService";
+import { createLesson } from "./lessonService";
+import { markLessonComplete, markLessonInProgress } from "./progressService";
 
 function addStudent(email: string) {
   return testDb
@@ -42,6 +46,22 @@ function addCourse(
     })
     .returning()
     .get();
+}
+
+function addLessons(courseId: number, howMany: number) {
+  const module = createModule(courseId, "Module", null);
+  return Array.from(
+    { length: howMany },
+    (_, i) => createLesson(module.id, `Lesson ${i + 1}`, null, null, null, null)
+  );
+}
+
+function completionByCourse(analytics: {
+  courses: { courseId: number; completionRate: number | null }[];
+}) {
+  return Object.fromEntries(
+    analytics.courses.map((c) => [c.courseId, c.completionRate])
+  );
 }
 
 function studentsByCourse(analytics: { courses: { courseId: number; students: number }[] }) {
@@ -187,6 +207,75 @@ describe("analyticsService", () => {
       expect(analytics.overall).toEqual(
         expect.objectContaining({ students: 0, revenue: 0 })
       );
+    });
+
+    it("counts a student as completed only when every lesson is completed", () => {
+      const [first, second] = addLessons(base.course.id, 2);
+      const partial = addStudent("partial@example.com");
+      const idle = addStudent("idle@example.com");
+      const finisher = addStudent("finisher@example.com");
+      for (const student of [base.user, partial, idle, finisher]) {
+        enrollUser(student.id, base.course.id, false, false);
+      }
+      markLessonComplete(finisher.id, first.id);
+      markLessonComplete(finisher.id, second.id);
+      markLessonComplete(partial.id, first.id);
+      markLessonInProgress(partial.id, second.id);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses[0].completionRate).toBe(0.25);
+    });
+
+    it("reports no completion rate for a course without lessons or without enrollments", () => {
+      const empty = addCourse("empty-course", base.instructor.id);
+      addLessons(empty.id, 2);
+      enrollUser(base.user.id, base.course.id, false, false);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(completionByCourse(analytics)).toEqual({
+        [base.course.id]: null,
+        [empty.id]: null,
+      });
+      expect(analytics.overall.completionRate).toBeNull();
+    });
+
+    it("pools the overall completion rate over all enrollments", () => {
+      const [onlyLesson] = addLessons(base.course.id, 1);
+      const big = addCourse("big-course", base.instructor.id);
+      addLessons(big.id, 1);
+      enrollUser(base.user.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, onlyLesson.id);
+      for (const email of ["a@example.com", "b@example.com", "c@example.com"]) {
+        enrollUser(addStudent(email).id, big.id, false, false);
+      }
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(completionByCourse(analytics)).toEqual({
+        [base.course.id]: 1,
+        [big.id]: 0,
+      });
+      expect(analytics.overall.completionRate).toBe(0.25);
+    });
+
+    it("judges completion from lesson progress, not the stored completion date", () => {
+      const [first] = addLessons(base.course.id, 1);
+      const finisher = addStudent("finisher@example.com");
+      const enrollment = enrollUser(base.user.id, base.course.id, false, false);
+      testDb
+        .update(schema.enrollments)
+        .set({ completedAt: new Date().toISOString() })
+        .where(eq(schema.enrollments.id, enrollment.id))
+        .run();
+      enrollUser(finisher.id, base.course.id, false, false);
+      markLessonComplete(finisher.id, first.id);
+      addLessons(base.course.id, 1);
+
+      const analytics = getInstructorAnalytics(base.instructor.id);
+
+      expect(analytics.courses[0].completionRate).toBe(0);
     });
 
     it("returns no courses and zero totals for an instructor without courses", () => {
